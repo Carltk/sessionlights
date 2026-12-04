@@ -81,3 +81,33 @@ func TestLinuxProbeOnRealTree(t *testing.T) {
 		t.Fatalf("pid %d: alive %v exe %q start %d vs %d", pid, alive, exe, st, start)
 	}
 }
+
+func TestLinuxProbeDaemonWorker(t *testing.T) {
+	// claude daemon (comm claude) -> bg-pty-host -> session worker -> hook.
+	// Host and worker exec the release binary, so their comm is the version.
+	root := fakeProcTree(t, map[int][3]any{
+		10: {"claude", "S", 1},
+		20: {"2.1.335", "S", 10},
+		30: {"2.1.335", "S", 20},
+		40: {"bun", "S", 30},
+		50: {"2.1.335", "S", 1},
+	})
+	rel := "/home/u/.local/share/claude/versions/2.1.335"
+	for _, pid := range []int{20, 30} {
+		os.Symlink(rel, filepath.Join(root, fmt.Sprint(pid), "exe"))
+	}
+	os.Symlink("/opt/other/versions/2.1.335", filepath.Join(root, "50", "exe"))
+	l := linuxProbe{proc: linuxProc{root: root}}
+	if pid, _ := l.sessionPIDFrom(40); pid != 30 {
+		t.Fatalf("session pid = %d, want the worker 30, not the daemon 10", pid)
+	}
+	if _, exe, _ := l.proc.Info(30); !isClaudeExe(exe) {
+		t.Fatalf("worker name %q not taken for claude", exe)
+	}
+	if _, exe, _ := l.proc.Info(50); isClaudeExe(exe) {
+		t.Fatal("a non-claude versions/ binary taken for claude")
+	}
+	if !claudeRelease(rel + " (deleted)") {
+		t.Fatal("updated-away binary not recognised")
+	}
+}

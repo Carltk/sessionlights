@@ -59,12 +59,29 @@ func (p linuxProc) stat(pid int) (comm string, ppid int, startMs int64, ok bool)
 		return "", 0, 0, false
 	}
 	ppid, _ = strconv.Atoi(f[1])
+	// The daemon's session workers exec the release binary directly, so their
+	// comm is the version ("2.1.335"), not "claude". Without this the walk
+	// skips the worker and lands on the long-lived daemon supervisor, whose
+	// light then outlives the session.
+	if !isClaudeExe(comm) {
+		if exe, err := os.Readlink(filepath.Join(p.root, strconv.Itoa(pid), "exe")); err == nil && claudeRelease(exe) {
+			comm = "claude"
+		}
+	}
 	// Field 22 (starttime) is ticks since boot; f[0] is field 3.
 	ticks, _ := strconv.ParseInt(f[19], 10, 64)
 	if boot := bootMs(p.root); boot != 0 {
 		startMs = boot + ticks*1000/clockTicks
 	}
 	return comm, ppid, startMs, true
+}
+
+// claudeRelease reports whether exe is a Claude Code release binary,
+// .../claude/versions/<version>. A binary replaced by an update reads back
+// with " (deleted)" appended, which leaves its directory unchanged.
+func claudeRelease(exe string) bool {
+	dir := filepath.Dir(exe)
+	return filepath.Base(dir) == "versions" && filepath.Base(filepath.Dir(dir)) == "claude"
 }
 
 // Info implements Proc. A zombie counts as gone.
@@ -92,8 +109,9 @@ type linuxProbe struct{ proc linuxProc }
 func newProbe() sessionProbe { return linuxProbe{proc: linuxProc{root: "/proc"}} }
 
 // SessionPID walks up from this process to the nearest claude ancestor.
-func (l linuxProbe) SessionPID() (int, int64) {
-	pid := os.Getpid()
+func (l linuxProbe) SessionPID() (int, int64) { return l.sessionPIDFrom(os.Getpid()) }
+
+func (l linuxProbe) sessionPIDFrom(pid int) (int, int64) {
 	for i := 0; i < 32; i++ { // bounded, as on Windows
 		comm, ppid, start, ok := l.proc.stat(pid)
 		if !ok {
