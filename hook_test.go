@@ -401,3 +401,77 @@ func TestHookStopPrunesStaleAgents(t *testing.T) {
 		t.Fatalf("empty background: markers survive (%d)", markers())
 	}
 }
+
+// TestHookPausedSubagentKeepsItsMarker: a sub-agent that ends its turn to wait
+// on its own background work (Forge waiting on codex) fires SubagentStop, and
+// is still at work. Its marker stays until a SubagentStop with no background
+// work of its own; a missing, null, empty or malformed field is a real stop.
+// Seen live 2026-12-10: the dot went dark for 38 of an agent's 45 seconds.
+func TestHookPausedSubagentKeepsItsMarker(t *testing.T) {
+	dir := t.TempDir()
+	p := fakeProbe{pid: 4242, start: 1000}
+	now := time.Now()
+	agents := filepath.Join(dir, sid+".agents")
+	ev := func(event, extra string) {
+		t.Helper()
+		js := `{"session_id":"` + sid + `","hook_event_name":"` + event + `"` + extra + `}`
+		if err := handleHook([]byte(js), dir, p, liveProc{}, now); err != nil {
+			t.Fatalf("%s: %v", js, err)
+		}
+	}
+	has := func(id string) bool {
+		_, err := os.Stat(filepath.Join(agents, id))
+		return err == nil
+	}
+	ev("UserPromptSubmit", "")
+
+	ev("SubagentStart", `,"agent_id":"forge"`)
+	ev("SubagentStop", `,"agent_id":"forge","background_tasks":[{"id":"b1","type":"local_bash","status":"running"}]`)
+	if !has("forge") {
+		t.Fatal("a sub-agent paused on its own background work lost its marker")
+	}
+	ev("SubagentStart", `,"agent_id":"forge"`) // woken when the work finishes
+	ev("SubagentStop", `,"agent_id":"forge","background_tasks":[]`)
+	if has("forge") {
+		t.Fatal("the real stop (no background work left) kept the marker")
+	}
+
+	for _, extra := range []string{"", `,"background_tasks":null`, `,"background_tasks":{"a":1}`, `,"background_tasks":"x"`} {
+		ev("SubagentStart", `,"agent_id":"a1"`)
+		ev("SubagentStop", `,"agent_id":"a1"`+extra)
+		if has("a1") {
+			t.Errorf("SubagentStop with background_tasks %q kept the marker", extra)
+		}
+	}
+}
+
+// TestHookCompactionKeepsAgents: SessionStart also fires after a compaction,
+// in the same session, while its sub-agents run on. Only a real start
+// (startup, resume, clear, or a source this hook does not know) clears them.
+func TestHookCompactionKeepsAgents(t *testing.T) {
+	dir := t.TempDir()
+	p := fakeProbe{pid: 4242, start: 1000}
+	now := time.Now()
+	agents := filepath.Join(dir, sid+".agents")
+	ev := func(event, extra string) {
+		t.Helper()
+		js := `{"session_id":"` + sid + `","hook_event_name":"` + event + `"` + extra + `}`
+		if err := handleHook([]byte(js), dir, p, liveProc{}, now); err != nil {
+			t.Fatalf("%s: %v", js, err)
+		}
+	}
+	markers := func() int {
+		e, _ := os.ReadDir(agents)
+		return len(e)
+	}
+	ev("UserPromptSubmit", "")
+	ev("SubagentStart", `,"agent_id":"long"`)
+	ev("SessionStart", `,"source":"compact"`)
+	if markers() != 1 {
+		t.Fatalf("a compaction cleared the running sub-agents: %d markers", markers())
+	}
+	ev("SessionStart", `,"source":"resume"`)
+	if markers() != 0 {
+		t.Fatalf("a resumed session kept %d stale markers", markers())
+	}
+}

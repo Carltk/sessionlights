@@ -31,8 +31,11 @@ type hookInput struct {
 	NotificationType string `json:"notification_type"`
 	Error            string `json:"error"`
 	AgentID          string `json:"agent_id"`
-	// BackgroundTasks is Stop's list of in-flight background work, kept raw:
-	// a shape this hook does not expect must cost the prune, never the event.
+	// Source is SessionStart's reason: startup, resume, clear or compact.
+	Source string `json:"source"`
+	// BackgroundTasks is the in-flight background work Stop and SubagentStop
+	// carry, kept raw: a shape this hook does not expect must cost the prune
+	// or the pause, never the event.
 	BackgroundTasks json.RawMessage `json:"background_tasks"`
 }
 
@@ -152,8 +155,16 @@ func handleHook(raw []byte, dir string, probe sessionProbe, proc Proc, now time.
 	}
 	var c change
 	switch in.Event {
-	case "SubagentStart", "SubagentStop":
-		return markAgent(path, in.AgentID, in.Event == "SubagentStart", now)
+	case "SubagentStart":
+		return markAgent(path, in.AgentID, true, now)
+	case "SubagentStop":
+		// A sub-agent that ends its turn to wait on its own background work
+		// (Forge waiting on codex) is paused, not done: it is woken, with a
+		// fresh SubagentStart, when that work finishes. Its marker stays.
+		if hasTasks(in.BackgroundTasks) {
+			return nil
+		}
+		return markAgent(path, in.AgentID, false, now)
 	case "PostToolUse":
 		// Fires after every tool, so it only writes when it has something to
 		// say: a tool ran, so a waiting light's permission was granted. A
@@ -168,7 +179,11 @@ func handleHook(raw []byte, dir string, probe sessionProbe, proc Proc, now time.
 		}
 		c = change{state: "busy", failures: "keep"}
 	case "SessionStart":
-		_ = os.RemoveAll(AgentsDir(path)) // a resumed session starts with none
+		// A resumed or cleared session starts with no sub-agents. A compaction
+		// fires SessionStart too, in the same session, while its sub-agents run on.
+		if in.Source != "compact" {
+			_ = os.RemoveAll(AgentsDir(path))
+		}
 		c = change{state: "idle", failures: "reset", capture: true}
 	case "UserPromptSubmit":
 		c = change{state: "busy", failures: "reset", capture: true}
@@ -327,6 +342,17 @@ func pruneAgents(lightPath string, raw json.RawMessage) {
 		}
 	}
 	_ = os.RemoveAll(AgentsDir(lightPath))
+}
+
+// hasTasks reports a non-empty list of background tasks. A missing, null,
+// empty or malformed field is none: the safe reading for SubagentStop, where
+// "none" removes a marker and a wrong "some" would leave a dot lit for good.
+func hasTasks(raw json.RawMessage) bool {
+	var tasks []json.RawMessage
+	if json.Unmarshal(raw, &tasks) != nil {
+		return false
+	}
+	return len(tasks) > 0
 }
 
 // retry runs f up to 10 times, 15 ms apart, for Windows sharing violations
