@@ -404,9 +404,10 @@ func TestHookStopPrunesStaleAgents(t *testing.T) {
 
 // TestHookPausedSubagentKeepsItsMarker: a sub-agent that ends its turn to wait
 // on its own background work (Forge waiting on codex) fires SubagentStop, and
-// is still at work. Its marker stays until a SubagentStop with no background
-// work of its own; a missing, null, empty or malformed field is a real stop.
-// Seen live 2026-12-10: the dot went dark for 38 of an agent's 45 seconds.
+// is still at work. background_tasks is the whole session's list and the agent
+// stays "running" in it at its real stop, so only a running task named in the
+// agent's own transcript keeps the marker. Seen live 2026-12-10: the dot went
+// dark for 38 of an agent's 45 seconds; a non-empty check then left it lit.
 func TestHookPausedSubagentKeepsItsMarker(t *testing.T) {
 	dir := t.TempDir()
 	p := fakeProbe{pid: 4242, start: 1000}
@@ -423,24 +424,40 @@ func TestHookPausedSubagentKeepsItsMarker(t *testing.T) {
 		_, err := os.Stat(filepath.Join(agents, id))
 		return err == nil
 	}
+	tr := filepath.Join(t.TempDir(), "agent-forge.jsonl")
+	if err := os.WriteFile(tr, []byte(`{"content":"Command running in background with ID: bown12345"}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	trJSON, _ := json.Marshal(tr)
+	at := `,"agent_transcript_path":` + string(trJSON)
+	own := `{"id":"bown12345","type":"shell","status":"running"}`
+	other := `{"id":"bother6789","type":"shell","status":"running"}`
+	self := `{"id":"forge1","type":"subagent","status":"running"}`
 	ev("UserPromptSubmit", "")
 
-	ev("SubagentStart", `,"agent_id":"forge"`)
-	ev("SubagentStop", `,"agent_id":"forge","background_tasks":[{"id":"b1","type":"local_bash","status":"running"}]`)
-	if !has("forge") {
+	ev("SubagentStart", `,"agent_id":"forge1"`)
+	ev("SubagentStop", `,"agent_id":"forge1"`+at+`,"background_tasks":[`+other+","+self+","+own+"]")
+	if !has("forge1") {
 		t.Fatal("a sub-agent paused on its own background work lost its marker")
 	}
-	ev("SubagentStart", `,"agent_id":"forge"`) // woken when the work finishes
-	ev("SubagentStop", `,"agent_id":"forge","background_tasks":[]`)
-	if has("forge") {
-		t.Fatal("the real stop (no background work left) kept the marker")
+	ev("SubagentStart", `,"agent_id":"forge1"`) // woken when the work finishes
+	ev("SubagentStop", `,"agent_id":"forge1"`+at+`,"background_tasks":[`+other+","+self+"]")
+	if has("forge1") {
+		t.Fatal("the real stop kept the marker because other session work was running")
 	}
 
-	for _, extra := range []string{"", `,"background_tasks":null`, `,"background_tasks":{"a":1}`, `,"background_tasks":"x"`} {
-		ev("SubagentStart", `,"agent_id":"a1"`)
-		ev("SubagentStop", `,"agent_id":"a1"`+extra)
-		if has("a1") {
-			t.Errorf("SubagentStop with background_tasks %q kept the marker", extra)
+	for _, extra := range []string{
+		at,
+		at + `,"background_tasks":null`,
+		at + `,"background_tasks":{"a":1}`,
+		at + `,"background_tasks":[{"id":"bown12345","status":"completed"}]`,
+		`,"background_tasks":[` + own + "]",
+		`,"agent_transcript_path":"/no/such/file","background_tasks":[` + own + "]",
+	} {
+		ev("SubagentStart", `,"agent_id":"forge1"`)
+		ev("SubagentStop", `,"agent_id":"forge1"`+extra)
+		if has("forge1") {
+			t.Errorf("SubagentStop with %s kept the marker", extra)
 		}
 	}
 }

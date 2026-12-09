@@ -33,10 +33,12 @@ type hookInput struct {
 	AgentID          string `json:"agent_id"`
 	// Source is SessionStart's reason: startup, resume, clear or compact.
 	Source string `json:"source"`
-	// BackgroundTasks is the in-flight background work Stop and SubagentStop
-	// carry, kept raw: a shape this hook does not expect must cost the prune
-	// or the pause, never the event.
+	// BackgroundTasks is the whole session's in-flight background work, with
+	// no owner field, as Stop and SubagentStop carry it. Kept raw: a shape
+	// this hook does not expect must cost the prune or the pause, never the event.
 	BackgroundTasks json.RawMessage `json:"background_tasks"`
+	// AgentTranscriptPath is a sub-agent's own transcript.
+	AgentTranscriptPath string `json:"agent_transcript_path"`
 }
 
 // record is a light file as the hook writes it: the documented format plus two
@@ -161,7 +163,7 @@ func handleHook(raw []byte, dir string, probe sessionProbe, proc Proc, now time.
 		// A sub-agent that ends its turn to wait on its own background work
 		// (Forge waiting on codex) is paused, not done: it is woken, with a
 		// fresh SubagentStart, when that work finishes. Its marker stays.
-		if hasTasks(in.BackgroundTasks) {
+		if pausedOnOwnWork(in.AgentID, in.BackgroundTasks, in.AgentTranscriptPath) {
 			return nil
 		}
 		return markAgent(path, in.AgentID, false, now)
@@ -344,15 +346,43 @@ func pruneAgents(lightPath string, raw json.RawMessage) {
 	_ = os.RemoveAll(AgentsDir(lightPath))
 }
 
-// hasTasks reports a non-empty list of background tasks. A missing, null,
-// empty or malformed field is none: the safe reading for SubagentStop, where
-// "none" removes a marker and a wrong "some" would leave a dot lit for good.
-func hasTasks(raw json.RawMessage) bool {
-	var tasks []json.RawMessage
+// pausedOnOwnWork reports a SubagentStop that only pauses the agent: it ended
+// its turn to wait on background work of its own. background_tasks lists the
+// whole session's work with no owner, and the agent itself stays "running" in
+// it at its real stop, so a running task counts as the agent's own when its id
+// appears in the agent's transcript (the launch result names it). Anything
+// missing, malformed or unreadable is a real stop: a wrong "paused" would
+// leave a dot lit for good.
+func pausedOnOwnWork(agentID string, raw json.RawMessage, transcriptPath string) bool {
+	if transcriptPath == "" {
+		return false
+	}
+	var tasks []struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
 	if json.Unmarshal(raw, &tasks) != nil {
 		return false
 	}
-	return len(tasks) > 0
+	var ids []string
+	for _, t := range tasks {
+		if t.ID != agentID && len(t.ID) >= 6 && (t.Status == "running" || t.Status == "pending") {
+			ids = append(ids, t.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return false
+	}
+	b, err := os.ReadFile(transcriptPath)
+	if err != nil {
+		return false
+	}
+	for _, id := range ids {
+		if bytes.Contains(b, []byte(id)) {
+			return true
+		}
+	}
+	return false
 }
 
 // retry runs f up to 10 times, 15 ms apart, for Windows sharing violations
