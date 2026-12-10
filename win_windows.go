@@ -273,8 +273,6 @@ func (v vdExe) run(args ...string) error {
 	return err
 }
 
-func (v vdExe) pin(hwnd uintptr) error { return v.run(fmt.Sprintf("/pwh:%d", hwnd)) }
-
 // switchTo brings forward the desktop window hwnd sits on.
 func (v vdExe) switchTo(hwnd int64) error {
 	return v.run(fmt.Sprintf("/gdfwh:%d", hwnd), "/s")
@@ -340,6 +338,23 @@ func stripAlreadyHere(d Desktops, anywhere bool) bool {
 // v0.10.3 it leaves the window unable to go top-most at all.
 func setTopmost(hwnd uintptr) {
 	pSetWindowPos.Call(hwnd, hwndTopmost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
+}
+
+// hideFromTaskbar takes the strip off the taskbar and Alt-Tab. Gio creates
+// every window with WS_EX_APPWINDOW, and the taskbar reads the style only
+// when a window is shown: hide, restyle, show again. Window thread only.
+func hideFromTaskbar(hwnd uintptr) {
+	const (
+		gwlExStyle       = ^uintptr(19) // (int)-20
+		wsExToolWindow   = 0x00000080
+		wsExAppWindow    = 0x00040000
+		swHide           = 0
+		swShowNoActivate = 4
+	)
+	ex, _, _ := pGetWindowLongW.Call(hwnd, gwlExStyle)
+	pShowWindow.Call(hwnd, swHide)
+	pSetWindowLongW.Call(hwnd, gwlExStyle, uintptr((uint32(ex)&^wsExAppWindow)|wsExToolWindow))
+	pShowWindow.Call(hwnd, swShowNoActivate)
 }
 
 func windowPos(hwnd uintptr) (x, y int, ok bool) {

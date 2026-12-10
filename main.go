@@ -167,11 +167,11 @@ func (s *strip) attach(hwnd uintptr) {
 	s.mu.Unlock()
 
 	id := s.desks.DesktopID(hwnd)
+	// A tool window has no taskbar button and shows on every desktop, so
+	// there is nothing left to pin (VirtualDesktop.exe cannot see it anyway).
+	s.w.Run(func() { hideFromTaskbar(hwnd) })
 	if s.vd != "" {
-		// Pinned, the strip is on every desktop; "here" is the one in front.
-		if err := s.vd.pin(hwnd); err != nil {
-			log.Printf("pin: %v", err)
-		}
+		// "Here" is the desktop in front.
 		id = currentDesktop()
 	}
 	log.Printf("desktop=%q pinned=%v", id, s.vd != "")
