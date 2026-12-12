@@ -2,6 +2,8 @@
 
 One coloured light per [Claude Code](https://code.claude.com) session, always in view, so you can see which session is waiting on you without cycling through terminal tabs. On Windows it is a slim always-on-top strip with a clock and system stats; on Linux it is a stats bar in the top panel.
 
+> ⭐ **Find it useful? Star or fork it.** It's how I know SessionLights is earning its place on someone else's screen too, and it keeps me building.
+
 ![The Windows strip: a clock, five sessions in their state colours, then CPU, GPU, memory and network](docs/strip.png)
 
 | Dot | Meaning |
