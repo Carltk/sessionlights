@@ -27,11 +27,13 @@ root=$(CDPATH= cd -- "$root" && pwd) || die "plugin folder not found"
 
 case "$(uname -s)" in
 Linux) os=linux exe= ;;
+Darwin) os=darwin exe= ;;
 MINGW* | MSYS* | CYGWIN*) os=windows exe=.exe ;;
 *) die "no binary for $(uname -s); see the README" ;;
 esac
 case "$(uname -m)" in
 x86_64 | amd64) arch=amd64 ;;
+arm64 | aarch64) arch=arm64 ;;
 *) die "no binary for $(uname -m); see the README" ;;
 esac
 
