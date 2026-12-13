@@ -76,8 +76,25 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  # The darwin probes read the live process table, so their tests only mean
+  # something on a real Mac. macos-latest is Apple Silicon (arm64).
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test
+        env:
+          CGO_ENABLED: '0'
+        run: go vet ./... && go test -v ./...
+
   release:
-    needs: build
+    needs: [build, test-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -98,5 +115,6 @@ jobs:
         run: |
           cp hooks/SHA256SUMS dist/SHA256SUMS
           gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" \
-            dist/sessionlights-windows-amd64.exe dist/sessionlights-linux-amd64 dist/SHA256SUMS \
+            dist/sessionlights-windows-amd64.exe dist/sessionlights-linux-amd64 \
+            dist/sessionlights-darwin-amd64 dist/sessionlights-darwin-arm64 dist/SHA256SUMS \
             --title "SessionLights $GITHUB_REF_NAME" --generate-notes

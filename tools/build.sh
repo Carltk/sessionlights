@@ -23,8 +23,13 @@ flags='-trimpath -buildvcs=false'
 mkdir -p dist bin
 GOOS=windows go build $flags -ldflags='-H windowsgui -s -w -buildid=' -o dist/sessionlights-windows-amd64.exe .
 GOOS=linux go build $flags -ldflags='-s -w -buildid=' -o dist/sessionlights-linux-amd64 .
+# macOS: the hook only, for now (issue #1). The linker gives darwin/arm64 the
+# ad-hoc signature it needs to run; it is deterministic, so the bytes still are.
+GOOS=darwin go build $flags -ldflags='-s -w -buildid=' -o dist/sessionlights-darwin-amd64 .
+GOOS=darwin GOARCH=arm64 GOARM64=v8.0 go build $flags -ldflags='-s -w -buildid=' -o dist/sessionlights-darwin-arm64 .
 
-(cd dist && sha256sum sessionlights-windows-amd64.exe sessionlights-linux-amd64) |
+(cd dist && sha256sum sessionlights-windows-amd64.exe sessionlights-linux-amd64 \
+	sessionlights-darwin-amd64 sessionlights-darwin-arm64) |
 	sed 's/ \*/  /' >hooks/SHA256SUMS
 
 # Windows refuses to overwrite a running exe; a running strip only costs the
