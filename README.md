@@ -27,7 +27,7 @@ SessionLights is a Claude Code [plugin](https://code.claude.com/docs/en/plugins)
 
 On Claude Code 2.1.275 or later, `/plugin install sessionlights --marketplace Carltk/sessionlights` does both in one step. Then type `/lights` to start the strip (Windows) or the bar (Linux).
 
-It runs on **Windows** and **x86-64 Linux**. On arm64 or macOS the hook cannot run, so don't install it there ([macOS help wanted](#macos-help-wanted)). Windows needs nothing else: no Go, no runtime. On Linux the bar needs a StatusNotifierItem host in the panel: Ubuntu's GNOME and KDE have one, while plain GNOME needs the AppIndicator extension.
+It runs on **Windows** and **x86-64 Linux**. On macOS the hook runs (since 1.3.0) and writes the lights, but there is no viewer to show them yet ([macOS](#macos)); arm64 Linux is not supported. Windows needs nothing else: no Go, no runtime. On Linux the bar needs a StatusNotifierItem host in the panel: Ubuntu's GNOME and KDE have one, while plain GNOME needs the AppIndicator extension.
 
 The plugin gives you:
 
@@ -88,14 +88,11 @@ sessionlights -png bar.png   # render the bar once to a PNG
 sessionlights uninstall      # remove the extension, autostart and any copied binary
 ```
 
-## macOS: help wanted
+## macOS
 
-There is no Mac here to build or test on, so macOS support is waiting for someone who has one. The plan is in [issue #1](https://github.com/Carltk/sessionlights/issues/1), and it can land in two parts:
+The hook runs on macOS, Intel and Apple Silicon, since 1.3.0, thanks to [@Black-sys-dot](https://github.com/Black-sys-dot) ([#2](https://github.com/Carltk/sessionlights/pull/2)). It finds the `claude` process through `sysctl`, with no cgo, and writes the same light files as on Windows and Linux.
 
-- **The hook**, mostly pure Go. It needs a darwin `sessionProbe` that finds the `claude` process through `sysctl` rather than `/proc`, and a small `sh` dispatcher at `bin/sessionlights` that runs the right binary for the OS and CPU. The dispatcher also brings arm64 Linux for free.
-- **A viewer**, probably in the menu bar like the Linux bar, with stats from Mach, `sysctl` and IOKit, and click-to-focus that brings the session's terminal app to the front.
-
-PRs for either part are welcome.
+What is still missing is a viewer: probably in the menu bar like the Linux bar, with stats from Mach, `sysctl` and IOKit, and click-to-focus that brings the session's terminal app to the front. There is no Mac here to build or test one on, so a PR is welcome.
 
 ## Where the lights come from
 
@@ -200,6 +197,10 @@ Gio v0.10.3 on Windows has a few traps, worked around here:
 - Only the window thread is DPI-aware, so screen coordinates are read and used inside `w.Run`.
 - Windows will not shrink an overlapped window below about 47 px, so the strip resizes itself as a popup window.
 - A drag area on top of clickable content swallows the clicks, which is why the strip drags from a grip.
+
+## Thanks
+
+- [@Black-sys-dot](https://github.com/Black-sys-dot) for the macOS hook (#2).
 
 ## Licence
 
